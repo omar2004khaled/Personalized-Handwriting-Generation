@@ -1,0 +1,56 @@
+# PersonalScript AI Configuration
+seed: 42
+
+paths:
+  project_root: "E:/project"
+  raw_pdfs_dir: "E:/pdfs"
+  rendered_pages_dir: "E:/project/data/rendered_pages"
+  extracted_lines_dir: "E:/project/data/extracted_lines"
+  transcriptions_dir: "E:/project/data/transcriptions"
+  manifests_dir: "E:/project/data/manifests"
+  processed_dir: "E:/project/data/processed"
+  hf_cache_dir: "E:/project/models/hf_cache"
+  torch_cache_dir: "E:/project/models/torch_cache"
+  pretrained_dir: "E:/project/models/pretrained"
+  experiments_dir: "E:/project/models/experiments"
+  outputs_dir: "E:/project/outputs"
+  logs_dir: "E:/project/logs"
+
+dataset:
+  writer_id: "writer_001"
+  excluded_pdfs:
+    - "Sheet 6 Solution.pdf"
+    - "Sheet 7-Sol.pdf"
+  dhash_near_dup_threshold: 4
+  target_line_height: 64
+  min_line_aspect_ratio: 2.2
+  right_pad_px: 96
+
+ocr:
+  model_repo: "microsoft/trocr-base-handwritten"
+  batch_size: 16
+  high_conf_threshold: 0.75
+  min_english_chars: 12
+  benchmark_lines: 32
+  sample_cap_if_slow: 300
+  max_ocr_seconds: 240
+
+model:
+  emuru_repo: "blowing-up-groundhogs/emuru"
+  vae_repo: "blowing-up-groundhogs/emuru_vae"
+  tokenizer_repo: "google/byt5-small"
+  t5_base_config: "google-t5/t5-large"
+  slices_per_query: 1
+  vae_channels: 1
+
+training_smoke_test:
+  lora_r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  lora_target_modules: ["q", "k", "v", "o", "wi", "wo"]
+  batch_size: 1
+  grad_accum_steps: 4
+  steps: 5
+  lr: 1.0e-4
+  teacher_noise: 0.1
+  max_width_px: 1536

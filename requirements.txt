@@ -1,0 +1,15 @@
+# Core runtime inherited from system Python 3.13 + CUDA 12.8:
+# torch>=2.11.0+cu128, torchvision>=0.26.0+cu128, transformers>=5.8.1, accelerate>=1.13.0, bitsandbytes
+# opencv-python>=5.0.0, pillow>=11.3.0, pypdf>=6.14.2, pdfplumber>=0.11.8, easyocr>=1.7.2
+
+diffusers
+peft
+einops
+pymupdf
+jiwer
+timm
+reportlab
+pytest
+safetensors
+huggingface_hub
+pyyaml

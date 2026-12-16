@@ -1,0 +1,29 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+*.egg-info/
+
+# Private handwriting datasets, PDFs, renders, crops, and manifests
+data/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+
+# Model caches, checkpoints, and large weights
+models/
+*.safetensors
+*.pt
+*.pth
+*.bin
+
+# Visual outputs, comparisons, and generated documents
+outputs/
+
+# Logs and temporary files
+logs/
+*.log
+*.tmp
