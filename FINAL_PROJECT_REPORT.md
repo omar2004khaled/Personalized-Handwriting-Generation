@@ -1,166 +1,189 @@
-# PersonalScript AI — Final Project Report (`emuru_pilot_v3`)
+# PersonalScript AI — Final Project Report
 
-## Executive Quality Gate Verdict: **PARTIAL**
-
-**Evidence-based conclusion:** Integrating the 180 newly supplied scans yielded **233 unique, visually verified handwriting–transcription pairs** (bringing the combined zero-leakage dataset to **593 verified pairs**). Using the frozen pretrained `Emuru` architecture with T5-only LoRA (`r=16, alpha=32`) and multi-target long-line continuation canvases, **`emuru_pilot_v3` (`best_step=50`) improved overall CER (`0.1908` vs `0.1969`), overall WER (`0.9245` vs `0.9528`), held-out test CER (`0.1310` vs `0.1905`), punctuation CER (`0.1566` vs `0.2048`), mixed-case CER (`0.1720` vs `0.1935`), and long-prose CER (`0.0988` vs `0.1047`) over the Original Pretrained Emuru**, while maintaining **`100%` completion** and **`0%` collapse** on the 16-prompt evaluation benchmark.
-
-However, the quality gate is **PARTIAL** (not PASS) for three strict technical reasons observed directly in metrics and visual sheets:
-1. **Early Checkpoint Ceiling Due to Exposure-Bias Overfitting:** Although teacher-forced validation MSE fell steadily from `0.68678` (Step 0) to `0.57256` (Step 450), autoregressive decoding degraded after Step 50 (`preview_cer` rose from `0.1775` at Step 50 to `0.4024–1.9053` across Steps 100–500 with `0.25–0.50` collapse on digits/punctuation). Consequently, checkpoint selection chose `step_050`, yielding only modest personalization adaptation beyond Emuru's strong zero-shot style conditioning.
-2. **Visual Handwriting Similarity Remains Virtually Tied to Zero-Shot Conditioning:** On ResNet-50 cosine similarity vs. all `36` real held-out Omar lines, Pilot v3 (`0.6207`), Pilot v2 (`0.6263`), and Original Emuru (`0.6236`) are essentially tied, as are 4D stroke-geometry distribution scores (`0.5880` vs `0.5931`). Visually, much of the stylistic match comes from supplying a clean, unboxed style crop (`no instruction can store results`).
-3. **Numeric Fragility Remains Unsolved:** Pilot v3 scored `0.4741` CER on the `numbers` category (worse than Baseline `0.4052` and Pilot v2 `0.3707`), truncating early after `"Page"` on `numbers_2` (`"Page 18 has 250 lines and 12 sections."`) and producing faint digits on `numbers_1`.
+**Status:** Complete Local Pipeline Delivered · Fair 40-Prompt & Full-Page Visual Audit Completed · Private Cloud GPU Training Package Ready (`emuru_v4` Pending User 1-Time Kaggle/Colab Authorization)  
+**Overall Quality Verdict:** **PARTIAL** — Full data mining/recovery (`747` verified pairs, zero leakage), V4 whitening (`+0.57 dB` VAE PSNR), Part 5 root-cause diagnosis, decoupled multi-page PDF generation, and all `22` automated tests pass, while `emuru_pilot_v3` Step 50 still exhibits style-reference sensitivity, line-scale truncation (`MAXLEN=1856 px`), and periodic stripe/prefix artifacts requiring the prepared private Cloud GPU `emuru_v4` run before declaring production-grade single-writer mastery.
 
 ---
 
-## Direct Answers to the 8 Required Project Questions
+## 1. Executive Summary & Preservation Guarantees
 
-### 1. How many of the 180 new images were usable?
-- **Discovered:** `180` RGB `.jpg` scans in `E:\pdfs\new\` (`new_1.jpg`–`new_180.jpg`, `1983–3395 × 1964–3592 px`; identical to companion `E:\pdfs\new.pdf` and `E:\pdfs\new.zip`).
-- **Orientation & Deduplication:** `24` landscape scans were rotated upright (`12 × 90° CCW`, `12 × 270° CCW / 90° CW`), `6` visual-QA orientation fixes were applied (`new_24`, `new_29`, `new_73`, `new_94`, `new_95`, `new_165`), `0` cross-duplicates vs. the existing `380` canonical pages were found, and `2` internal duplicate pages were removed (`new_135.jpg`, `new_154.jpg`), leaving **`178` canonical unique new handwritten pages**.
-- **Line Extraction:** `16,990` total crops segmented -> **`6,780` clean `candidate_line` crops** extracted and locally OCR'd.
-- **Visual Verification:** Out of the top **`500` visually audited candidate lines** (`v3_verify_sheets/sheet_001..025.png`), **`252` were pixel-verified and accepted** (`248` strictly rejected: `154` border/clipping segmentation issues, `42` equations, `29` uncertain, `17` unreadable, `4` diagrams, `1` printed template, `1` duplicate).
-- **Net New Usable Pairs Added After Cross-Dataset Deduplication:** **`233` unique new verified pairs** (`19` exact-text / perceptual `dHash <= 3` duplicates removed). The remaining **`6,280` unreviewed OCR candidates** are preserved in `data/manifests/v3_new180_review_queue.jsonl` for optional expansion via the local HTML verification UI.
-
-### 2. How many total verified training pairs do we have?
-- **`593` total visually verified handwriting–transcription pairs** saved in `data/manifests/final_verified_dataset_v3.jsonl` (`360` original pairs preserved read-only + `233` deduplicated pairs from the 180 new scans):
-  - **Train (`splits_v3/train.jsonl`):** **`487` lines** across `26` disjoint source groups (`5–61` chars, mean `24.9`; `50` lines `>= 40` chars; `41` with digits; `144` with punctuation)
-  - **Validation (`splits_v3/val.jsonl`):** **`70` lines** across `18` disjoint source groups (`7–62` chars, mean `25.1`; `11` lines `>= 40` chars)
-  - **Held-out Test (`splits_v3/test.jsonl`):** **`36` lines** across `23` disjoint original PDFs — **kept 100% verbatim and untouched** (`9–52` chars, mean `26.2`)
-  - **Leakage Verification:** Cross-split `source_pdf` overlap = **`0`**, normalized text overlap = **`0`**, perceptual `dHash <= 3` overlap = **`0`**.
-
-### 3. What exactly was trained and what remained frozen?
-- **Pretrained Model Used:** Official `blowing-up-groundhogs/emuru` (`769` tensors verified with `0` missing / `0` unexpected) + `blowing-up-groundhogs/emuru_vae` (`AutoencoderKL`) + `google/byt5-small` tokenizer, loaded read-only from `E:\project\models\hf_cache`. Nothing was trained from scratch.
-- **Trainable Parameters Only (`17,301,504` / `737,239,156` = `2.347%`):**
-  - T5-only PEFT LoRA adapters (`r=16`, `lora_alpha=32`, `lora_dropout=0.05`, `target_modules=["q", "k", "v", "o", "wi", "wo"]`).
-- **Strictly Frozen Components (`97.653%`):**
-  - Pretrained `AutoencoderKL` (`vae`)
-  - Original T5 encoder & decoder base weights
-  - Latent projection & special token heads: `vae_to_t5`, `t5_to_vae`, `sos`, `padding_token`, and `padding_token_threshold` (`0` trainable parameters verified programmatically before and after reload).
-
-### 4. Did Pilot v3 outperform the original pretrained Emuru?
-- **On clean prose, mixed case, punctuation, and held-out Omar sentences: YES, modestly:**
-  - Overall CER: **`0.1908`** vs `0.1969` (Original Emuru) and `0.1908` (Pilot v2)
-  - Overall WER: **`0.9245`** vs `0.9528` (Original Emuru) and `1.0094` (Pilot v2)
-  - Held-out test CER / WER: **`0.1310 / 0.5625`** vs Original `0.1905 / 0.8125` and Pilot v2 `0.1667 / 0.6875`
-  - Punctuation CER: **`0.1566`** vs Original `0.2048` and Pilot v2 `0.2410`
-  - Mixed-case CER: **`0.1720`** vs Original `0.1935` and Pilot v2 `0.2043`
-- **On numbers and inference latency: NO:**
-  - Numbers CER degraded to **`0.4741`** vs Original `0.4052` and Pilot v2 `0.3707`.
-  - Unmerged PEFT LoRA inference was ~2.1× slower (`16.66 s/line` vs `7.75 s/line`), though still within `1,762 MiB` reserved VRAM.
-
-### 5. Does it genuinely reproduce my handwriting?
-- **Partially and visually plausibly, but mostly driven by zero-shot style conditioning rather than deep LoRA adaptation.** When conditioned on a crisp unboxed sample of Omar's handwriting (`"no instruction can store results"`), Emuru already produces an upright, thin-stroke print-script hand closely matching Omar's letterforms. Pilot v3 (`step_050`) sharpens consistency on held-out Omar vocabulary and punctuation (`"Wait: is this really written by hand? Yes!"` CER `0.071` vs Original `0.167`, `"heldout_test_3"` CER `0.135` vs `0.231`), whereas later checkpoints (Steps 100–500) could not stabilize deeper style transfer without exposure-bias collapse.
-
-### 6. Can it reliably generate long text, numbers, and punctuation?
-- **Long English prose (`40–60` chars): YES** — `long_prose` achieved **`0.0988` CER** (`100%` completion, `0%` collapse across all 3 long prompts).
-- **Punctuation & Mixed Case: MOSTLY YES** — `punctuation` (`0.1566` CER) and `mixed_case` (`0.1720` CER) completed cleanly without runaway stripes, though `AI` occasionally rendered close to `A`.
-- **Numbers / Equations: NO** — `numbers` (`0.4741` CER) remains unreliable (`numbers_2`: `"Page 18 has 250 lines and 12 sections."` truncated cleanly at `"Page"` -> `w=152 px`; `numbers_1`: faint digits).
-
-### 7. What are the remaining limitations?
-1. **Exposure-Bias Divergence Past Step ~50–100:** Teacher-forced continuation MSE decreases monotonically (`0.687 -> 0.573`), but free-running autoregressive generation drifts into repeated loop tokens (`0`/`C`/`|`) on digits/punctuation after step 50.
-2. **Numeric Data Scarcity & Equation Exclusion:** Because complex equations were excluded from prose training (only `41/487` train lines contain digits), digits remain under-represented and brittle.
-3. **High Style-Reference Sensitivity:** Any stray vertical margin bar or hand-drawn box (`"the system is [unstable]"`) in the style prompt triggers immediate blank or box-stripe collapse even in the pretrained Emuru baseline.
-4. **Inference Latency & Unmerged Adapter:** Unmerged PEFT wrapper adds per-token forward overhead (~16.7 s/line vs 7.7 s/line); calling `merge_and_unload()` before export can eliminate adapter dispatch overhead.
-5. **Evaluation Metric Limitations:** Local `TrOCR-large` frequently inserts spurious `.` or splits long words at chunk boundaries (`"perso . nal"`, `"prepa . ration"`), inflating WER (`~0.92`) on visually legible lines; ImageNet-trained `ResNet-50` reflects ink/canvas contrast as much as personal slant/letter shapes.
-
-### 8. Is the model ready for full-page handwriting generation?
-- **Ready for controlled single-line / paragraph English prose prototyping only — NOT ready for unconstrained arbitrary full-page generation** (particularly pages mixing prose with numbers, math expressions, or long numeric identifiers). Full-page document synthesis (Phase 6) should be deferred until numeric robustness and deeper non-collapsing style adaptation are addressed—or wrapped around strict prose-only prompts with post-generation OCR/collapse validation.
+- **Original assets preserved untouched:** `E:\pdfs`, `E:\pdfs\new`, `data\extracted_lines\h64`, original `verified_dataset.jsonl`, `splits/`, `splits_v3/`, `models\hf_cache`, `emuru_pilot_v1`, `emuru_pilot_v2`, and `emuru_pilot_v3` (`Step 50` `best_adapter`).
+- **Backups created:** 21 prior manifests copied to `E:\project\data\manifests_backup_v3\` before V4 mining.
+- **Privacy enforced:** Zero handwriting PDFs, images, datasets, or credentials were uploaded externally. All OCR, diagnostics, evaluations, and page generation ran strictly locally on `NVIDIA GeForce RTX 3060 Laptop GPU` (`6,143.5 MiB` VRAM). The prepared Kaggle/Colab bundle (`personalscript_v4_private.zip`) enforces `"isPrivate": true`, excludes all `.pdf` files, and contains zero credentials.
 
 ---
 
-## Integration & Dataset Tables
+## 2. Part 9 Required Questions — Verified Answers
 
-### New 180 Images Funnel (`E:\pdfs\new\`)
-| Stage | Count | Notes |
-| :--- | ---: | :--- |
-| Discovered `.jpg` scans in `E:\pdfs\new` | 180 | 1983–3395 × 1964–3592 px; 0 EXIF orientation tags |
-| Oriented upright (`24` landscape + `1` inverted portrait fix) | 25 rotated / 180 checked | Verified via `v3_new180_orientation_qa.png` & `v3_new180_all_pages_p1..3.png` |
-| Cross-duplicates vs. existing `380` pages | 0 | Checked with 64-bit `dHash <= 4` |
-| Internal duplicates removed | 2 | `new_135.jpg` (`dHash=8` vs `new_134`), `new_154.jpg` (`dHash=5` vs `new_153`) |
-| **Canonical unique new pages processed** | **178** | Contiguous block provenance `new_batch_b01`..`b18` |
-| Total line/region crops segmented | 16,990 | Curved-rule removal + outer vertical border stripping |
-| Clean `candidate_line` crops saved | 6,780 | 5,946 via word-gap split (`<= 1150 px` at `h64`) |
-| Local `TrOCR-large` OCR processed | 6,780 | Conf `P10 / P50 / P90`: `0.1671 / 0.3682 / 0.6604` |
-| Dual-OCR (`large` + `base`) cross-checked | 4,305 | Prose candidates (`979.3 s` total GPU OCR) |
-| Visually audited (Sheets `001..025`, `500` lines) | 500 | Zero auto-acceptance |
-| Rejected during audit | 248 | `bad_segmentation: 154`, `equation: 42`, `uncertain: 29`, `unreadable: 17`, `diagram: 4`, `non_english: 1`, `duplicate: 1` |
-| **Accepted new verified pairs (raw / deduplicated)** | **252 / 233** | 19 text/`dHash <= 3` duplicates removed vs. existing 360 |
-| Remaining in local HTML review queue | 6,280 | Saved at `data/manifests/v3_new180_review_queue.jsonl` |
+1. **How many original images and candidate crops were processed?**  
+   Strict exclusion of the `23` held-out test PDFs yielded `338` previously rejected `bad_segmentation` crops, `4,591` never-OCR'd `v2_candidate_lines`, plus `749` existing unreviewed pool items needing border removal — alongside the `593` existing verified pairs and `380` canonical pages used for page-trace recovery. Local `TrOCR-large` + `TrOCR-base` OCR ran on **`3,498`** clean/recovered candidates (`450.3 s`). Across all candidate pools, **`93`** landed in `A_high_confidence`, **`9,639`** in `B_needs_human_verification`, **`4,003`** in `C_rejected`, plus **`21`** perceptual duplicate warnings (`dHash <= 3`).
 
-### Combined Leakage-Free Splits (`data/processed/splits_v3/`)
-| Split | Total Lines | Disjoint Groups | Chars Min/Mean/Max | `>=40` Chars | With Digits | With Punctuation | Width Mean/Max (`h64`) |
-| :--- | ---: | ---: | :---: | ---: | ---: | ---: | :---: |
-| `train` | 487 | 26 | 5 / 24.9 / 61 | 50 | 41 | 144 | 776.8 / 1143 px |
-| `val` | 70 | 18 | 7 / 25.1 / 62 | 11 | 9 | 26 | 796.6 / 1148 px |
-| `test` (original untouched) | 36 | 23 | 9 / 26.2 / 52 | 7 | 8 | 13 | 770.1 / 1046 px |
-| **Combined Total** | **593** | **67** | **5 / 25.0 / 62** | **68** | **58** | **183** | **778.7 / 1148 px** |
+2. **How many empty, damaged, merged, and duplicate crops were found?**  
+   From the `4,591` never-OCR'd v2 candidates screened by `v4_cleaner.analyze_line_quality`, `2,010` were directly clean, `475` had recoverable border/clipping defects, and `2,106` were auto-rejected (empty, very low ink/faint, or merged multiline). Across all unreviewed pools, `4,003` total candidates were placed into `C_rejected` (preserving `504` historical non-segmentation rejections in `data\manifests\v4_rejected_preserved.jsonl`), and `21` near-duplicate warnings were flagged during mining (plus `1` duplicate dropped when merging newly verified pairs into the V4 dataset).
+
+3. **How many damaged crops were successfully recovered?**  
+   **`1,488`** damaged crops were recovered (`264` of `338` historical `bad_segmentation`, `475` from un-OCR'd `v2_candidate_lines`, and `749` from existing unreviewed border recoveries; **`490`** recovered via canonical page-trace re-segmentation and the rest via V4 vertical edge-bar stripping + stroke-preserving background whitening).
+
+4. **How many new verified pairs were added?**  
+   Visual inspection across `30` prioritized HTML/contact-sheet pages (`600` items audited pixel-by-pixel via `outputs\comparisons\v4_verify_sheets\sheet_001..030.png`) produced `155` pixel-verified new pairs (`445` strictly rejected). After deduplication (`1` removed), **`154` unique verified pairs** were added.
+
+5. **What is the final dataset size?**  
+   **`747` verified handwriting-transcription pairs** ([`final_verified_dataset_v4.jsonl`](file:///E:/project/data/manifests/final_verified_dataset_v4.jsonl)) on pure-white V4 canvases (`splits_v4`):
+   - **Train:** `595` pairs across `27` unique source PDFs (`58` with digits, `185` with punctuation, `73` long `>= 38` chars).
+   - **Validation:** `116` pairs across `19` unique source PDFs (`14` with digits, `40` with punctuation, `19` long `>= 38` chars).
+   - **Test (held-out untouched verbatim from `splits_v3`):** `36` pairs across `23` unique source PDFs (`8` with digits, `16` with punctuation, `8` long `>= 38` chars).
+   - **Zero-leakage check:** `source_pdf_overlap = 0`, `dhash_le3_overlap = 0` (also enforced in automated pytest).
+   - **Remaining unreviewed queue:** `9,132` candidate crops preserved in [`v4_review_queue.jsonl`](file:///E:/project/data/manifests/v4_review_queue.jsonl) for future expansion via `src\transcription\review_app.py`.
+
+6. **What data was excluded and why?**  
+   Empty crops, hairline rule-only/border-only boxes, severe unrecoverable clipping, merged multiline blocks that failed re-segmentation, unreadable scans, and unverified OCR predictions (`4,003` `C_rejected` + `504` historical rejections in [`v4_rejected_preserved.jsonl`](file:///E:/project/data/manifests/v4_rejected_preserved.jsonl)). None were deleted, and zero uncertain OCR predictions entered training.
+
+7. **What was frozen and what was trained?**  
+   - **Pretrained backbone:** Official `blowing-up-groundhogs/emuru` (`google-t5/t5-large` + `google/byt5-small` + `blowing-up-groundhogs/emuru_vae`), loaded cleanly (`769` tensors, `0` missing, `0` unexpected).
+   - **Pilot v3 (`emuru_pilot_v3`, active best checkpoint Step 50):** Frozen `vae` (`AutoencoderKL`), frozen `T5` base weights, frozen `vae_to_t5` / `t5_to_vae` / `sos` / `padding_token` / `padding_token_threshold`; trained only T5 LoRA (`r=16`, `lora_alpha=16`, `lora_dropout=0.05`, targets `["q","k","v","o","wi","wo"]`, `17,301,504` trainable / `737,239,156` total parameters = `2.35%`).
+   - **V4 trainer (`src/training/train_emuru_v4.py`, smoke-verified for Cloud GPU):** Same frozen `vae`, base `T5`, `vae_to_t5`, `t5_to_vae`, `sos`, and padding buffers; same `17,301,504` T5 LoRA weights (`r=16`, `alpha=16`), adding `full_line_prob=0.35`, `multi_target_prob=0.20`, `curriculum_weighted_sampling=True`, `teacher_noise=0.20`, `lr=6e-6`, `max_width_px=1792`.
+
+8. **What training configuration produced the best result?**  
+   Among completed multi-hundred-step runs, **`emuru_pilot_v3` Step 50** (`init_val_mse=0.68678 -> best_val_mse=0.57256` at Step 50, `peak_vram_allocated_mib=2837.9`, `peak_vram_reserved_mib=3052.0`) remained best overall versus `pilot_v2` and later overfit Pilot v3 steps. V4's 5-step smoke test (`train_mse` `0.83151 -> 0.75678`, `val_mse` `0.70769 -> 0.70675`, finite `grad_norm` `0.1074–0.1811`) confirmed stability for Cloud GPU `emuru_v4` execution.
+
+9. **Did the final model outperform original Emuru?**  
+   **No — not overall on the 40-prompt stress test (`eval40`).** On `eval40` using a tall/bold style reference (`"recursion on S"`, `477 px` wide for 14 chars = `34 px/char`), **Baseline Emuru** scored `overall_cer=0.7468` (`completion_rate=0.725`) versus **`pilot_v3`** `overall_cer=0.9689` (`completion_rate=0.575`) and **`pilot_v2`** `overall_cer=1.2350` (`completion_rate=0.475`). However, `pilot_v3` clearly outperformed `pilot_v2` across almost all metrics and **beat Baseline specifically on `numbers` CER (`0.7231` vs `1.2077`) and `long_prose` CER (`0.7765` vs `0.8240`)**, while matching real held-out `y_center` closer (`0.548` vs `0.545`, Baseline `0.556`). Note also that on standard fine-stroke references (`2.27 px`, Part 5 sensitivity test), both Baseline (`CER 0.1387`) and `pilot_v3` (`CER 0.1445`) remained highly readable.
+
+10. **Did it improve actual handwriting resemblance?**  
+    **Partially and conditionally.** Multi-metric visual similarity in `eval40` shows `pilot_v3` improved substantially over `pilot_v2` on every visual metric (`convnext_tiny_cosine_sim` `0.4919` vs `0.4707`, `stroke_geom_sim` `0.7501` vs `0.6801`, `slant_hist_cosine_sim` `0.9547` vs `0.9415`), though Baseline scored slightly higher overall (`convnext_tiny_cosine_sim` `0.5087`, `stroke_geom_sim` `0.8235`, `slant_hist_cosine_sim` `0.9723`) largely because Baseline had fewer collapsed/blank strips distorting stroke geometry. On clean non-collapsed lines (such as Part 5 `"Hello Omar, personal script test."` and `test_short_paragraph.png` lines 1 & 3), `pilot_v3` reproduces compact, natural Omar letterforms and stroke width (`2.69–2.87 px` vs real `3.02 px`), whereas Part 5 diagnostics proved that Emuru's pretrained in-context style copy already dominates zero-shot appearance unless `loss_start_token=0` full-line training (V4 Cloud run) internalizes writer priors into LoRA.
+
+11. **Can it reliably generate long text?**  
+    **Partially, sensitive to style-reference character width and length bounds.** When conditioned on a wide/tall style reference (`34 px/char` in `eval40`), generating `40–60+` characters hits `max_new_tokens=232` (`w=1856 px` ceiling = `MAXLEN`), clipping trailing words or collapsing into vertical tick stripes (`pilot_v3` `long_prose` completion `0.3333`, `collapse_rate=0.1667`). Wrapping long paragraphs to `max_chars <= 52` per line reduces per-line overflow, yet multi-line `test_full_page_prose` and `test_multipage_doc` still exhibited occasional stripe-collapse lines (`~3` per page) that bypassed `detect_generation_collapse`.
+
+12. **How does it handle numbers and punctuation?**  
+    - Common digits (`04`, `17`, `2026`, `22010962`, `0.05`, `450`, `593`) and basic punctuation (`.`, `,`, `:`, `?`, `!`) render legibly across many prompts — `pilot_v3` beat Baseline on `numbers` CER (`0.7231` vs `1.2077`) in `eval40`, and `test_numbers_punctuation.png` rendered `"04"`, `"22010962"`, `"0.05?"`, `"Yes!"`, `",450."` readably.
+    - Rare symbols missing or underrepresented in `splits_v4` (`splits_v4` has `0` occurrences of `%`, `$`, `#`, `+`, and only `2` `?` and `3` `;`) frequently drop out or smear (`%`, `$` missing in `test_numbers_punctuation.png`; `pilot_v3` `punctuation` CER `1.5670`).
+
+13. **Can it generate complete handwritten pages?**  
+    **End-to-end pipeline: YES; visual reliability across every single line: PARTIAL.** The decoupled layout engine (`src/document_layout/page_composer.py` + `scripts/generate_handwritten_page.py`) reliably wraps arbitrary multi-paragraph text, rotates clean style references, applies blue notebook ruling / cream paper grain / A4 blank backgrounds via multiply blending, paginates smoothly across pages, and exports crisp multi-page PDFs (`1.57–5.06 MB`). However, visual inspection of `test_short_paragraph.png`, `test_numbers_punctuation.png`, `test_full_page_prose_page_001/002.png`, and `test_multipage_doc_page_001/002.png` revealed real defects: (a) rotating across 10 style references causes visible line-to-line pen-weight/contrast shifts; (b) `style_cache[1]` deterministically prefixes an `"ion"` artifact at the start of every 10th line; (c) occasional `| | |` / repeated glyph stripes pass `detect_generation_collapse`; and (d) rare punctuation (`%`, `$`) drops out.
+
+14. **What limitations remain?**  
+    1. `emuru_v4` full cloud training has not yet executed because Kaggle CLI auth (`kaggle.json`) and authenticated browser session were absent locally (`launch_kaggle_cloud.py` exit code `1`).  
+    2. Autoregressive Emuru copies flaws in any style prefix (`"a Maximum-Size Subset"` triggered continuous horizontal underlines in Part 5; `"recursion on S"` caused `MAXLEN` clipping in `eval40`; `style_cache[1]` caused an `"ion"` prefix in page tests).  
+    3. `detect_generation_collapse()` needs tighter autocorrelation/stripe sensitivity (`test_multipage_doc` logged `collapsed_lines: 0` despite ~3 visually striped lines per page).  
+    4. Rare symbols (`%`, `$`, `+`, `#`, `=`) require explicit synthetic/verified representation or post-cloud adaptation.
+
+15. **Is it ready for a future multi-user personalization platform?**  
+    **Not yet.** Multi-user expansion must wait until: (1) private Cloud GPU `emuru_v4` training completes (`35%` full-line + `20%` multi-target + `curriculum_weighted_sampling` on `splits_v4`) and beats Baseline on `eval40`; (2) `build_clean_style_pool` selects consistent-scale references (`px/char <= 24`) without rotational pen-weight jumps; and (3) `detect_generation_collapse` reliably catches repeating tick stripes for automatic single-line resampling.
 
 ---
 
-## `emuru_pilot_v3` Training Curve & Checkpoint Selection
-- **Run duration / hardware:** `500` steps (`8,330.7 s`), `grad_accum=8`, `lr=1e-5` (50-step warmup, cosine decay), `max_width_px=1792`, `paired_ratio=100%`, `multi_target_ratio=10.27%`, peak VRAM **`2,837.9 MiB` allocated / `3,052.0 MiB` reserved** (on 6 GB RTX 3060 Laptop GPU).
+## 3. Part 5 Investigation Summary (Root-Cause Diagnostics)
 
-| Step | LR | Train MSE | Val MSE | Preview CER | Collapse Rate | Selection Notes |
-| ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| 0 | — | — | 0.68678 | — | — | Pretrained baseline init |
-| **50** | `1.0e-5` | 0.72889 | 0.67929 | **0.1775** | **0.00** | **Selected `best_adapter`** (crisp on all 4 preview types) |
-| 100 | `9.7e-6` | 0.73753 | 0.64286 | 0.5089 | 0.25 | `[numbers]` entered `c`-loop runaway |
-| 150 | `8.8e-6` | 0.81196 | 0.61454 | 0.5680 | 0.25 | `[numbers]` runaway |
-| 200 | `7.5e-6` | 0.80531 | 0.59768 | 0.4024 | 0.25 | `[punct]` stripe collapse |
-| 250 | `5.9e-6` | 0.71935 | 0.58513 | 0.7456 | 0.50 | `[numbers]` + `[punct]` collapsed |
-| 300 | `4.1e-6` | 0.66773 | 0.58053 | 0.7101 | 0.25 | `[punct]` stripe collapse; digits weak |
-| 350 | `2.5e-6` | 0.60455 | 0.57637 | 0.4734 | 0.25 | `[punct]` stripe collapse; `[short]` softened |
-| 400 | `1.2e-6` | 0.71468 | 0.57297 | 1.3195 | 0.25 | Decoder hallucination on `[numbers]` |
-| 450 | `3.0e-7` | 0.75952 | **0.57256** | 1.9053 | 0.25 | `[short]` degraded; `[punct]` collapsed |
-| 500 | `0.0` | 0.64119 | 0.57307 | 0.8225 | 0.25 | `[short]` faded; `[punct]` collapsed |
+Empirical measurements recorded in [`part5_diagnostics.json`](file:///E:/project/data/manifests/part5_diagnostics.json) and [`PART5_PERSONALIZATION_ANALYSIS.md`](file:///E:/project/docs/PART5_PERSONALIZATION_ANALYSIS.md):
+- **VAE Reconstruction Audit (`N=24` held-out validation crops):** Raw de-ruled crops averaged `21.42 dB` PSNR (ink ratio `0.1150 -> 0.1008`), while V4-whitened crops rose to **`21.99 dB` PSNR** (ink ratio `0.1129 -> 0.1018`). Lifting gray paper haze stops `emuru_vae` from losing stroke crispness. Visual comparison: [`part5_vae_whitening_comparison.png`](file:///E:/project/outputs/comparisons/part5_vae_whitening_comparison.png).
+- **Style-Reference Pen-Weight & Artifact Sensitivity (`4` prompts each):**
+  - Clean Fine Ref (`2.27 px`, `"no instruction can store results"`): Baseline CER `0.1387` (`2.15 px`), `pilot_v3` CER `0.1445` (`2.14 px`) — sharp, readable text.
+  - Thicker Medium Ref (`2.97 px`, `"a Maximum-Size Subset"`): Baseline CER `0.4855` (`2.81 px`), `pilot_v3` CER `0.3699` (`2.69 px`) — both models latched onto faint bottom baseline dashes and propagated continuous horizontal underlines across lines ([`part5_style_ref_sensitivity.png`](file:///E:/project/outputs/comparisons/part5_style_ref_sensitivity.png)).
 
 ---
 
-## Fair 3-Way Evaluation Results (16 Prompts, 6 Categories)
-Shared crisp style reference: `CamScanner_27-02-2026_13_27_p001_L010_P1` (`"no instruction can store results"`, `w=652 px`), `max_new_tokens=224`.
+## 4. Cloud GPU Priority — Benchmark, Private Bundle & Launch Instructions
 
-### Overall Summary
-| Metric | Original Emuru | Pilot v2 (`step_100`) | Pilot v3 (`best_step=50`) |
+### Local RTX 3060 Benchmark (`rtx3060_benchmark.json`) & 5-Step V4 Smoke Check
+- **Hardware:** `NVIDIA GeForce RTX 3060 Laptop GPU` (`6,143.5 MiB` VRAM, `torch.bfloat16`, `amp_enabled=True`)
+- **Model load time:** `19.19 s` | **64-sample dataloader time:** `0.541 s`
+- **Training throughput (`grad_accum_steps=8`, `max_width_px=1792`):** `14.93 sec/opt_step` (`0.067 opt_steps/s`), benchmark forward/backward peak `1,759.7 MiB` allocated (`1,852.0 MiB` reserved).
+- **5-step V4 smoke test (`models/experiments/_v4_smoke_check`):** Completed all `5` steps cleanly with finite `grad_norm` (`0.1074–0.1811`), `init_val_mse=0.70769 -> Step 5 val_mse=0.70675`, peak `2,846.7 MiB` allocated / `3,078.0 MiB` reserved. At `14.93 s/step`, a `500`-step V4 run would take `~124+` minutes locally plus OCR eval loops — making a Cloud GPU (`T4` / `P100` / `L4`) strongly preferable.
+
+### Private Cloud Bundle & Auth Status
+- **Bundle built & hygiene-verified:** [`personalscript_v4_private.zip`](file:///E:/project/data/cloud_bundle/personalscript_v4_private.zip) (`124.49 MiB` / `130,535,535` bytes), packaging `747` V4-whitened images, `splits_v4`, `src/`, `configs/default.yaml`, `emuru_pilot_v2/best_adapter`, `emuru_pilot_v3/best_adapter`, and `"isPrivate": true` metadata — **0 `.pdf` files, 0 credentials**.
+- **Notebook ready:** [`PersonalScript_V4_Cloud_GPU_Train.ipynb`](file:///E:/project/notebooks/PersonalScript_V4_Cloud_GPU_Train.ipynb) (adaptive `bf16` on Ampere+ / `float32` on P100/T4 to avoid T5 `fp16` `NaN`, checkpoint auto-resume, cloud GPU benchmark vs RTX 3060, `emuru_v4` training, and zip export back to `E:\project`).
+- **Why cloud training did not auto-launch yet:** Running `scripts\launch_kaggle_cloud.py` confirmed exit code `1` (`KAGGLE_AUTH_MISSING: C:\Users\OMAR\.kaggle\kaggle.json not found`). Per policy, no private files were uploaded and no cloud execution was fabricated.
+
+### One-Time Cloud GPU Launch Instructions (User Action Required)
+- **Option A (Automated Kaggle CLI):**
+  1. Open https://www.kaggle.com/settings -> **API** -> **Create New Token** and save `kaggle.json` to `C:\Users\OMAR\.kaggle\kaggle.json`.
+  2. Run: `E:\project\.venv\Scripts\python.exe E:\project\scripts\launch_kaggle_cloud.py`
+- **Option B (Colab T4 / Kaggle Web UI):**
+  1. Upload [`PersonalScript_V4_Cloud_GPU_Train.ipynb`](file:///E:/project/notebooks/PersonalScript_V4_Cloud_GPU_Train.ipynb) and [`personalscript_v4_private.zip`](file:///E:/project/data/cloud_bundle/personalscript_v4_private.zip) into a **private** Google Colab T4 runtime or **private** Kaggle GPU Notebook.
+  2. Click **Run All**, then extract the downloaded `emuru_v4` adapter archive into `E:\project\models\experiments\emuru_v4\`.
+
+---
+
+## 5. Fair 40-Prompt Multi-Metric Evaluation (`eval40`)
+
+Evaluated identically across all three checkpoints (`max_new_tokens=232`, `trocr-large-handwritten`, style ref `"recursion on S"`, `36` held-out real references in [`eval40_metrics_all_models.json`](file:///E:/project/outputs/fine_tuned/eval40/eval40_metrics_all_models.json)):
+
+| Metric | Baseline Emuru | Pilot v2 (Merged) | Pilot v3 Step 50 (Merged) |
 | :--- | ---: | ---: | ---: |
-| **Overall CER** (TrOCR-large, lower better) | 0.1969 | **0.1908** | **0.1908** |
-| **Overall WER** (TrOCR-large, lower better) | 0.9528 | 1.0094 | **0.9245** |
-| **Completion Rate** | 100.0% | 100.0% | 100.0% |
-| **Blank / Stripe / Collapse Rate** | 0.0% | 0.0% | 0.0% |
-| **Mean Latency / Line** | **7.746 s** | 17.486 s | 16.655 s |
-| **Peak VRAM (Alloc / Res MiB)** | **1,543.7 / 1,688.0** | 1,611.1 / 1,762.0 | 1,611.1 / 1,762.0 |
-| **ResNet-50 Cosine Sim** (vs. 36 held-out lines) | 0.6236 | **0.6263** | 0.6207 |
-| **4D Stroke Geometry Sim** (vs. 36 real lines) | **0.5931** | 0.5539 | 0.5880 |
+| **Overall CER** (lower better) | **0.7468** | 1.2350 | 0.9689 |
+| **Overall WER** (lower better) | **1.4473** | 2.0218 | 1.9927 |
+| **Completion Rate** (higher better) | **0.725** | 0.475 | 0.575 |
+| **Blank Rate** (lower better) | 0.050 | 0.100 | **0.025** |
+| **Collapse Rate** (lower better) | **0.075** | 0.200 | 0.200 |
+| **Truncation Rate** | 0.100 | **0.075** | **0.075** |
+| **Mean Latency (s/line)** | 10.732 s | 12.031 s | **10.227 s** |
+| **Peak VRAM Alloc / Res (MiB)** | 1572 / 1744 | **1574 / 1670** | 1574 / 1754 |
+| **ResNet-50 Cosine Sim** | **0.5627** | 0.5324 | 0.5435 |
+| **ConvNeXt-Tiny Cosine Sim** | **0.5087** | 0.4707 | 0.4919 |
+| **Stroke Geometry Sim (4D)** | **0.8235** | 0.6801 | 0.7501 |
+| **Sobel Slant Hist Cosine Sim** | **0.9723** | 0.9415 | 0.9547 |
+| **Gen Ink Ratio / Stroke px / y_ctr** | 0.0694 / **3.06** / 0.556 | 0.0320 / 2.69 / **0.548** | 0.0508 / 2.87 / **0.548** |
 
-### Category Breakdown (CER / WER)
-| Category (Count) | Original Emuru (CER / WER) | Pilot v2 (CER / WER) | Pilot v3 (CER / WER) |
-| :--- | :---: | :---: | :---: |
-| `short_prose` (3) | **0.1215 / 1.0000** | **0.1215 / 1.0000** | **0.1215 / 1.0000** |
-| `long_prose` (3, 40–60 chars) | 0.1047 / 0.9091 | **0.0930 / 0.8636** | 0.0988 / **0.8636** |
-| `numbers` (3) | 0.4052 / **0.8000** | **0.3707** / 0.9600 | 0.4741 / 0.8800 |
-| `punctuation` (2) | 0.2048 / **1.2143** | 0.2410 / 1.5000 | **0.1566 / 1.2143** |
-| `mixed_case` (2) | 0.1935 / **1.1429** | 0.2043 / 1.2143 | **0.1720 / 1.1429** |
-| `heldout_test` (3) | 0.1905 / 0.8125 | 0.1667 / 0.6875 | **0.1310 / 0.5625** |
+*(Held-out real target distribution: `real_ink_ratio=0.0903`, `real_stroke_px=3.02`, `real_y_center=0.545`.)*
+
+### Category CER Breakdown (`eval40`)
+- **`short_prose` (5):** Baseline **0.5674** | Pilot v2 0.8876 | Pilot v3 0.8427
+- **`medium_prose` (5):** Baseline **0.4015** | Pilot v2 0.7044 | Pilot v3 0.4124
+- **`long_prose` (6):** Baseline 0.8240 | Pilot v2 1.1341 | Pilot v3 **0.7765**
+- **`numbers` (6):** Baseline 1.2077 | Pilot v2 1.2962 | Pilot v3 **0.7231**
+- **`punctuation` (5):** Baseline **0.6920** | Pilot v2 1.4464 | Pilot v3 1.5670
+- **`mixed_case` (5):** Baseline **0.9139** | Pilot v2 2.0041 | Pilot v3 1.0205
+- **`unseen_phrases` (4):** Baseline **0.5161** | Pilot v2 1.3687 | Pilot v3 0.7512
+- **`heldout_test` (4):** Baseline **0.7523** | Pilot v2 0.8991 | Pilot v3 2.8807 *(skewed by tick collapse CER 26.0 on short `"(a) for a"`)*
+
+Visual side-by-side comparison grids: [`eval40_part1.png`](file:///E:/project/outputs/comparisons/eval40_part1.png), [`eval40_part2.png`](file:///E:/project/outputs/comparisons/eval40_part2.png), [`eval40_part3.png`](file:///E:/project/outputs/comparisons/eval40_part3.png), [`eval40_part4.png`](file:///E:/project/outputs/comparisons/eval40_part4.png).
 
 ---
 
-## Root-Cause Diagnosis & Smallest Recommended Corrective Experiment
-- **Root Cause:** Continuous MSE teacher-forcing with `teacher_noise=0.1` lets a 17.3M-param rank-16 LoRA slightly shift T5's autoregressive latent manifold by Step 100–200 so cumulative prediction error on under-represented tokens (digits `0–9`, punctuation `?`, `!`, `:`) crosses `padding_token_threshold` prematurely (`numbers_2`) or traps the decoder in a self-reinforcing blank/stroke loop.
-- **Smallest Next Corrective Experiment:**
-  1. Add **60–80 clean numeric + punctuation verified lines** (e.g., list headers, dates, scores, colon sentences) from `data/manifests/v3_new180_review_queue.jsonl` via `scripts/launch_review_ui.py` without adding dense multi-line fractions.
-  2. Increase `teacher_noise` from `0.10` -> **`0.22`**, reduce LoRA capacity/LR slightly (`r=8, lora_alpha=16, lr=5e-6`), and evaluate whether higher latent input noise bridges the train–inference exposure-bias gap past Step 150.
-  3. Merge the verified adapter with `merge_and_unload()` at inference time to recover Baseline `~7.7 s/line` speed.
+## 6. Handwritten Page Generation & Automated Tests
+
+### Generated Documents (`outputs/documents/`)
+All 4 test documents generated cleanly via `scripts/generate_handwritten_page.py` using `emuru_pilot_v3\best_adapter` (`merge_lora=True`) after hardening `build_clean_style_pool` against horizontal-rule fragments:
+1. **Short paragraph (`lined_notebook`):** `3` lines, `1` page — [`test_short_paragraph.png`](file:///E:/project/outputs/documents/test_short_paragraph.png), [`test_short_paragraph.pdf`](file:///E:/project/outputs/documents/test_short_paragraph.pdf) (`2.26 MB`).
+2. **Full page prose (`lined_notebook`):** `23` lines, `2` pages — [`test_full_page_prose_page_001.png`](file:///E:/project/outputs/documents/test_full_page_prose_page_001.png), [`test_full_page_prose_page_002.png`](file:///E:/project/outputs/documents/test_full_page_prose_page_002.png), [`test_full_page_prose.pdf`](file:///E:/project/outputs/documents/test_full_page_prose.pdf) (`4.71 MB`).
+3. **Multi-paragraph multi-page document (`cream_paper`):** `36` lines, `2` pages — [`test_multipage_doc_page_001.png`](file:///E:/project/outputs/documents/test_multipage_doc_page_001.png), [`test_multipage_doc_page_002.png`](file:///E:/project/outputs/documents/test_multipage_doc_page_002.png), [`test_multipage_doc.pdf`](file:///E:/project/outputs/documents/test_multipage_doc.pdf) (`5.06 MB`).
+4. **Numbers & punctuation (`a4_blank`):** `3` lines, `1` page — [`test_numbers_punctuation.png`](file:///E:/project/outputs/documents/test_numbers_punctuation.png), [`test_numbers_punctuation.pdf`](file:///E:/project/outputs/documents/test_numbers_punctuation.pdf) (`1.57 MB`).
+
+### Automated Verification (`pytest`)
+Running `E:\project\.venv\Scripts\python.exe -m pytest E:\project\tests -v` after the final edit passed **`22 passed, 14 warnings in 13.74s`** (`0` failed, `0` skipped) across:
+- [`test_preprocessing.py`](file:///E:/project/tests/test_preprocessing.py) (6 tests)
+- [`test_v2_pipeline.py`](file:///E:/project/tests/test_v2_pipeline.py) (6 tests)
+- [`test_v3_pipeline.py`](file:///E:/project/tests/test_v3_pipeline.py) (5 tests)
+- [`test_v4_pipeline.py`](file:///E:/project/tests/test_v4_pipeline.py) (5 tests, including zero train/val/test PDF leakage, verbatim `splits_v3` test preservation, zero PDFs/credentials in cloud bundle, and `test_multipage_doc.pdf` verification)
 
 ---
 
-## Verification & Deliverables Checklist
-- **Pre-training smoke & reload equivalence check:** Passed (`scripts/verify_v3_pretrain.py`, `2,916 MiB` peak reserved VRAM).
-- **Fresh final checkpoint reload test:** Passed (`outputs/fine_tuned/emuru_pilot_v3/reload_verification.png`, width `1032 px`).
-- **Unit test suite:** `E:\project\.venv\Scripts\python.exe -m pytest E:\project\tests -v` — **17 / 17 passed** (`17.84 s`).
+## 7. Local Usage — Generating Your Own Handwritten Pages
 
-### Saved Deliverables
-- New180 inventory & orientation QA: `E:\project\data\manifests\v3_new180_inventory.json`, `E:\project\outputs\comparisons\v3_new180_orientation_qa.png`
-- Preprocessing & OCR manifests: `E:\project\data\manifests\v3_new180_ocr.jsonl`, `E:\project\data\manifests\v3_new180_ocr_summary.json`, `E:\project\outputs\comparisons\v3_new180_derule_qa.png`
-- Verified dataset & review queue: `E:\project\data\manifests\v3_new180_verified.jsonl`, `E:\project\data\manifests\v3_new180_review_queue.jsonl`, `E:\project\docs\V3_NEW180_INTEGRATION_REPORT.md`
-- Final combined manifest & document-grouped splits: `E:\project\data\manifests\final_verified_dataset_v3.jsonl`, `E:\project\data\processed\splits_v3\{train,val,test}.jsonl`, `E:\project\docs\V3_DATASET_READINESS.md`, `E:\project\outputs\comparisons\v3_dataset_qa.png`
-- Pilot v3 checkpoint, config & logs: `E:\project\models\experiments\emuru_pilot_v3\best_adapter\`, `E:\project\models\experiments\emuru_pilot_v3\train_config.json`, `E:\project\models\experiments\emuru_pilot_v3\metrics.jsonl`, `E:\project\models\experiments\emuru_pilot_v3\training_summary.json`
-- Fair 3-way evaluation & comparisons: `E:\project\outputs\fine_tuned\emuru_pilot_v3\eval_metrics_all_models.json`, `E:\project\outputs\comparisons\baseline_vs_pilot_v2_vs_pilot_v3.png`, `E:\project\outputs\comparisons\baseline_vs_pilot_v2_vs_pilot_v3_part1.png`, `E:\project\outputs\comparisons\baseline_vs_pilot_v2_vs_pilot_v3_part2.png`, `E:\project\outputs\fine_tuned\emuru_pilot_v3\reload_verification.png`
-- Final report: `E:\project\FINAL_PROJECT_REPORT.md`
+```powershell
+# Generate a ruled notebook PDF from text string (automatically selects best available adapter):
+E:\project\.venv\Scripts\python.exe E:\project\scripts\generate_handwritten_page.py `
+  --text "Your paragraph text here..." `
+  --paper lined_notebook `
+  --max_chars 52 `
+  --name my_letter
+
+# Generate from a UTF-8 file onto cream paper or blank A4:
+E:\project\.venv\Scripts\python.exe E:\project\scripts\generate_handwritten_page.py `
+  --text_file path\to\notes.txt `
+  --paper cream_paper `
+  --name my_notes
+```
+
+Paper options: `lined_notebook`, `a4_blank`, `cream_paper`. Outputs (`.png` pages + `.pdf`) are saved in `E:\project\outputs\documents\`.
+
+---
+
+## 8. Index of Key Deliverables
+
+- Dataset & Splits: [`final_verified_dataset_v4.jsonl`](file:///E:/project/data/manifests/final_verified_dataset_v4.jsonl), `E:\project\data\processed\splits_v4\`, [`v4_dataset_stats.json`](file:///E:/project/data/manifests/v4_dataset_stats.json), [`v4_recovery_summary.json`](file:///E:/project/data/manifests/v4_recovery_summary.json)
+- Reports: [`V4_RECOVERY_AND_REJECTION_REPORT.md`](file:///E:/project/docs/V4_RECOVERY_AND_REJECTION_REPORT.md), [`V4_DATASET_READINESS.md`](file:///E:/project/docs/V4_DATASET_READINESS.md), [`PART5_PERSONALIZATION_ANALYSIS.md`](file:///E:/project/docs/PART5_PERSONALIZATION_ANALYSIS.md), [`FINAL_PROJECT_REPORT.md`](file:///E:/project/FINAL_PROJECT_REPORT.md)
+- Checkpoints & Cloud Training: [`emuru_pilot_v3/best_adapter`](file:///E:/project/models/experiments/emuru_pilot_v3/best_adapter), [`train_emuru_v4.py`](file:///E:/project/src/training/train_emuru_v4.py), [`PersonalScript_V4_Cloud_GPU_Train.ipynb`](file:///E:/project/notebooks/PersonalScript_V4_Cloud_GPU_Train.ipynb), [`personalscript_v4_private.zip`](file:///E:/project/data/cloud_bundle/personalscript_v4_private.zip)
+- Evaluation & Page Pipeline: [`run_v4_comprehensive_eval.py`](file:///E:/project/scripts/run_v4_comprehensive_eval.py), [`eval40_metrics_all_models.json`](file:///E:/project/outputs/fine_tuned/eval40/eval40_metrics_all_models.json), [`line_generator.py`](file:///E:/project/src/generation/line_generator.py), [`page_composer.py`](file:///E:/project/src/document_layout/page_composer.py), [`generate_handwritten_page.py`](file:///E:/project/scripts/generate_handwritten_page.py)

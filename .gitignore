@@ -27,3 +27,9 @@ outputs/
 logs/
 *.log
 *.tmp
+
+# Archives & credentials
+*.zip
+kaggle.json
+.env
+.env.*

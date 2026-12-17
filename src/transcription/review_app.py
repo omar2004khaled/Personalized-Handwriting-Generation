@@ -51,6 +51,8 @@ HTML_PAGE = """<!DOCTYPE html>
     <label>Filter bucket:
       <select id="bucketFilter" onchange="loadItem(0)">
         <option value="all_unreviewed">All Unreviewed</option>
+        <option value="A_high_confidence">Cat A: High-Confidence</option>
+        <option value="B_needs_human_verification">Cat B: Needs Verification</option>
         <option value="prose_priority">Prose Priority</option>
         <option value="prose_needs_review">Prose Needs Review</option>
         <option value="equation_or_math">Equations / Math</option>
@@ -100,8 +102,12 @@ function renderCurrent() {
   }
   const item = currentList[currentIdx];
   const imgUrl = `/api/image?path=${encodeURIComponent(item.image)}`;
+  const origSrc = item.orig_image || item.raw_image || item.image;
+  const origUrl = `/api/image?path=${encodeURIComponent(origSrc)}`;
   const rawUrl = item.raw_image ? `/api/image?path=${encodeURIComponent(item.raw_image)}` : imgUrl;
   const eqBadge = item.is_equation ? '<span class="badge b-eq">EQUATION FLAG</span>' : '<span class="badge b-ok">PROSE</span>';
+  const revReason = item.review_reason ? `<span class="badge b-warn">Review: ${escapeHtml(item.review_reason)}</span>` : '';
+  const dupBadge = item.duplicate_warning ? '<span class="badge b-eq">DUPLICATE WARNING</span>' : '';
   const conf = (item.ocr_confidence || 0).toFixed(3);
   const agree = item.dual_ocr_agreement != null ? item.dual_ocr_agreement.toFixed(3) : 'N/A';
   card.innerHTML = `
@@ -111,9 +117,14 @@ function renderCurrent() {
       <span>Width(h64): ${item.width_h64}px</span>
       <span>TrOCR-Large conf: <strong>${conf}</strong> | Dual agree: <strong>${agree}</strong></span>
       ${eqBadge}
+      ${revReason}
+      ${dupBadge}
     </div>
     <div class="img-box">
-      <img id="previewImg" src="${imgUrl}" alt="handwriting line" />
+      <div style="font-size:11px;color:#475569;text-align:left;margin-bottom:4px;">Processed V4 / h64:</div>
+      <img id="previewImg" src="${imgUrl}" alt="processed handwriting line" />
+      <div style="font-size:11px;color:#475569;text-align:left;margin:8px 0 4px;">Original / Source Crop:</div>
+      <img id="origImg" src="${origUrl}" alt="original handwriting line" />
     </div>
     <div>
       <button class="btn-skip" onclick="toggleRaw('${imgUrl}', '${rawUrl}')">Toggle h64 / Raw Crop</button>
@@ -238,7 +249,7 @@ class VerificationStore:
                 else:
                     if dec is not None:
                         continue
-                    if bucket == "all_unreviewed" or r.get("ocr_bucket") == bucket:
+                    if bucket == "all_unreviewed" or r.get("ocr_bucket") == bucket or r.get("category_v4") == bucket:
                         items.append(r)
                 if len(items) >= limit:
                     break
