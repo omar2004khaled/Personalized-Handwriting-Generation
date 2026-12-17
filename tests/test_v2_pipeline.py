@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.handwriting_extraction.curved_rule_remover import remove_curved_ruled_lines
 from src.handwriting_extraction.v2_segmenter import split_long_line_at_word_gaps
 from src.dataset.split_dataset import split_by_source_pdf
+from src.models.emuru_wrapper import tight_trim_line_image
 from src.transcription.chunked_ocr import detect_math_or_uncertainty, split_line_for_ocr
 from src.transcription.review_app import VerificationStore, create_review_server
 
@@ -152,3 +153,19 @@ def test_split_by_source_pdf_has_zero_leakage():
     assert train_pdfs.isdisjoint(test_pdfs)
     assert val_pdfs.isdisjoint(test_pdfs)
     assert len(splits["train"]) + len(splits["val"]) + len(splits["test"]) == 100
+
+
+def test_tight_trim_line_image_strips_rule_specks():
+    arr = np.full((64, 500), 255, dtype=np.uint8)
+    # Real word block in [80..260]
+    cv2.putText(arr, "hello", (85, 45), cv2.FONT_HERSHEY_SIMPLEX, 1.1, 25, 2)
+    # Stray 2-px rule-dot specks at x=15 and x=420..460
+    arr[48:50, 15:20] = 60
+    arr[48:50, 420:428] = 60
+    arr[48:50, 455:462] = 60
+
+    trimmed = tight_trim_line_image(Image.fromarray(arr))
+    assert trimmed.width < 220
+    # Ensure core word ink is intact
+    t_arr = np.asarray(trimmed.convert("L"))
+    assert (t_arr < 80).sum() > 150

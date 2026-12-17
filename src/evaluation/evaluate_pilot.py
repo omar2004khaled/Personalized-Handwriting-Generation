@@ -14,7 +14,7 @@ import torch
 from PIL import Image, ImageDraw, ImageFont
 from torchvision import transforms
 
-from src.models.emuru_wrapper import Emuru, prepare_emuru_image
+from src.models.emuru_wrapper import Emuru, prepare_emuru_image, tight_trim_line_image
 from src.training.train_emuru_lora import load_adapter_bundle
 from src.transcription.chunked_ocr import ChunkedLocalTrOCR
 
@@ -68,6 +68,7 @@ def evaluate_baseline_vs_pilot(
     style_ref: Dict[str, Any],
     adapter_dir: Path,
     out_dir: Path,
+    comp_image_name: str = "pilot_v2_vs_baseline_unseen.png",
 ) -> Dict[str, Any]:
     """Generate identical unseen prompts on Baseline vs Pilot, compute CER/WER and style similarity."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -79,7 +80,7 @@ def evaluate_baseline_vs_pilot(
     mcfg = cfg["model"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    s_pil = Image.open(style_ref["image"])
+    s_pil = tight_trim_line_image(Image.open(style_ref["image"]))
     s_t = prepare_emuru_image(s_pil)
 
     prompts = list(UNSEEN_EVAL_PROMPTS)
@@ -199,7 +200,7 @@ def evaluate_baseline_vs_pilot(
             }
         )
 
-    comp_path = Path(cfg["paths"]["outputs_dir"]) / "comparisons" / "pilot_vs_baseline_unseen.png"
+    comp_path = Path(cfg["paths"]["outputs_dir"]) / "comparisons" / comp_image_name
     comp_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(comp_path)
 
