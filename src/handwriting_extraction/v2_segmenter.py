@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from src.handwriting_extraction.curved_rule_remover import remove_curved_ruled_lines
+from src.handwriting_extraction.orientation import remove_vertical_notebook_borders, trim_crop_vertical_edge_bars
 from src.handwriting_extraction.line_extractor import (
     _trim_white_borders,
     deskew_image,
@@ -145,12 +146,15 @@ def extract_v2_lines_from_page(
     target_height: int = 64,
     max_h64_w: int = 1150,
     save_rejected: bool = False,
+    strip_vertical_borders: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Run curved de-ruling and clean v2 segmentation on one canonical page."""
     gray = np.asarray(Image.open(page_img_path).convert("L"), dtype=np.uint8)
     h, w = gray.shape
 
     no_margins = remove_spiral_and_frame_artifacts(gray)
+    if strip_vertical_borders:
+        no_margins = remove_vertical_notebook_borders(no_margins)
     skew = estimate_skew_angle(no_margins)
     deskewed = deskew_image(no_margins, skew)
     cleaned, derule_info = remove_curved_ruled_lines(deskewed)
@@ -239,6 +243,8 @@ def extract_v2_lines_from_page(
         cx1 = min(w, int(xs[-1]) + 15)
 
         crop = cleaned[cy0:cy1, cx0:cx1]
+        if strip_vertical_borders:
+            crop = trim_crop_vertical_edge_bars(crop)
         crop = _trim_white_borders(crop, ink_thresh=215, pad_x=10, pad_y=6)
         ch, cw = crop.shape
         if ch < min_line_h or cw < 32:
